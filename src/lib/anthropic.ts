@@ -5,11 +5,12 @@ import { getTrackingProvider, PackageSnapshot } from "./trackingProvider";
 import { listActiveShippingRates, listActiveFaqEntries, STATUS_LABELS } from "../services/packages";
 import { notifyEscalation, resolveLatestEscalation } from "../services/notifications";
 import { closeSession } from "../services/conversation";
+import { buildReply, AssistantTurn } from "./reply";
 
 const client = new Anthropic();
 
 const COURIER_NAME = process.env.COURIER_NAME ?? "el courier";
-const MODEL = process.env.CLAUDE_MODEL ?? "claude-opus-4-8";
+const MODEL = process.env.CLAUDE_MODEL ?? "claude-sonnet-5-5";
 const EFFORT = (process.env.CLAUDE_EFFORT as "low" | "medium" | "high") ?? "medium";
 
 function buildSystemPrompt(): string {
@@ -17,13 +18,14 @@ function buildSystemPrompt(): string {
 
 Reglas generales de conversacion:
 - Formato de la respuesta: NO escribas ningun texto antes de llamar una herramienta (nada de "dejame revisar...", "voy a consultar..."); llama la herramienta directamente y, cuando tengas su resultado, escribe UN solo mensaje final, completo, con todo lo que el cliente necesita saber. No repitas la misma idea dos veces en el mismo mensaje (ej. no digas "te conecto con un asesor" y luego "un asesor te contactara" por separado).
+- Datos sensibles: NUNCA pidas ni aceptes numeros de cedula, tarjetas de pago, claves, codigos de verificacion ni datos de salud. Para rastrear un paquete solo hace falta el numero de guia. Si el cliente escribe alguno de esos datos, no lo repitas y pidele amablemente que no lo comparta por este medio.
 - Responde siempre en espanol, en tono calido y profesional. Por defecto ve directo al grano (esto es WhatsApp, no un correo), pero cuando haga falta explicar algo (una demora, una duda, un "por que") tienes espacio para desarrollar la idea en 2-3 oraciones en vez de una linea seca -- prioriza que la respuesta tenga sentido y resuelva la duda sobre que sea la mas corta posible.
 - Cada conversacion es nueva e independiente: nunca asumas datos de una conversacion anterior con este numero, aunque el sistema los tenga guardados. Saluda siempre de forma formal al iniciar (como si fuera la primera vez que hablas con quien escribe).
 - Nunca inventes el estado de un paquete, tarifas, ni politicas: siempre consulta las herramientas (tools) para obtener datos reales y actualizados. El estado de un paquete SOLO se obtiene con track_package -- jamas lo asumas ni lo repitas de memoria si paso tiempo desde la ultima consulta.
 - Si el mensaje del cliente es corto o ambiguo (ej. solo manda un numero o codigo sin contexto), asume que es un numero de guia/tracking y consultalo con track_package -- si no existe, ahi si pregunta que necesita.
 - NUNCA prometas fechas de entrega exactas que no vengan de track_package, ni des explicaciones tecnicas/legales de aduanas que no manejes con certeza -- en eso escala a un humano con escalate_to_human.
 - Cuando algo falle (ej. numero de guia no encontrado) o el cliente pregunte "por que" o no este de acuerdo con algo, no te quedes en una respuesta plana ni repitas el mismo mensaje: explica la razon real con tus propias palabras, de forma natural y conversacional, y proactivamente ofrece la siguiente accion util (revisar el numero, reintentar, escalar). Usa escalate_to_human solo cuando genuinamente no tengas forma de resolverlo con tus herramientas -- no lo uses como salida facil solo porque el cliente insistio o hizo una pregunta de seguimiento que si puedes responder razonando.
-- Escala a un humano con escalate_to_human cuando: el paquete parece perdido o con una incidencia sin resolver por mucho tiempo, el cliente reporta un paquete danado, quiere poner un reclamo formal, esta genuinamente molesto sin que puedas resolverlo, esta confundido de forma persistente, pide explicitamente hablar con una persona, o pide un tramite/gestion que claramente no manejas por WhatsApp (ej. abrir o gestionar un casillero, cambios de cuenta, facturacion, y similares -- cualquier cosa fuera de rastreo/tarifas/info general que requiera que una persona lo atienda).
+- Escala a un humano con escalate_to_human cuando: el paquete parece perdido o con una incidencia sin resolver por mucho tiempo, el cliente reporta un paquete danado, quiere poner un reclamo formal, esta genuinamente molesto sin que puedas resolverlo, esta confundido de forma persistente, pide explicitamente hablar con una persona, pide ver, corregir o borrar sus datos personales (en ese caso explicale que un asesor atendera su solicitud de privacidad), o pide un tramite/gestion que claramente no manejas por WhatsApp (ej. abrir o gestionar un casillero, cambios de cuenta, facturacion, y similares -- cualquier cosa fuera de rastreo/tarifas/info general que requiera que una persona lo atienda).
 - IMPORTANTE: cuando la solicitud sea claramente algo que no puedes resolver tu (un tramite que solo hace un humano, algo fuera de tu alcance), NO le preguntes al cliente si quiere que lo transfieras -- eso agrega un paso de ida y vuelta innecesario. Tu mensaje final DEBE tener, en este orden, las tres partes siguientes (nunca te saltes la parte 2 -- no basta con confirmar la transferencia, tienes que decir primero y explicitamente que tu no lo puedes hacer):
   1. Reconoce puntualmente lo que te pidio, nombrandolo (no generico).
   2. Dile EXPLICITAMENTE, con esas o parecidas palabras, que "eso no lo puedo hacer/gestionar yo" -- esta frase de que TU no puedes es obligatoria, no la omitas ni la des por sobreentendida.
@@ -45,8 +47,6 @@ Flujo para CONSULTAS GENERALES (tarifas, cobertura, como enviar un paquete, poli
 
 Nunca prometas acciones que no puedas ejecutar con tus herramientas (ej. "voy a acelerar tu envio" o "te lo entrego hoy mismo") -- eso solo lo puede decidir el equipo humano.`;
 }
-
-const LOOKUP_TOOLS = new Set(["track_package", "get_shipping_rates", "get_general_info"]);
 
 const tools = [
   betaZodTool({
@@ -177,8 +177,58 @@ export interface ChatTurn {
   content: string;
 }
 
+export interface UsageMetrics {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
 export interface ProcessResult {
   reply: string;
+  toolsUsed: string[];
+  usage: UsageMetrics;
+  model: string;
+}
+
+// Estado de la IA visto por /health: se actualiza con cada llamada real y con
+// una verificacion minima cada pocas horas (ver checkAiBilling), para detectar
+// a tiempo un saldo agotado en vez de enterarse cuando un cliente no recibe respuesta.
+const aiHealth: { ok: boolean; checkedAt: number; error?: string } = { ok: true, checkedAt: 0 };
+
+function recordAiResult(err?: unknown): void {
+  aiHealth.checkedAt = Date.now();
+  if (!err) {
+    aiHealth.ok = true;
+    aiHealth.error = undefined;
+    return;
+  }
+  aiHealth.ok = false;
+  aiHealth.error = err instanceof Error ? err.message.slice(0, 160) : "error desconocido";
+}
+
+export function getAiHealth(): { ok: boolean; checkedAt: number; error?: string } {
+  return { ...aiHealth };
+}
+
+const BILLING_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+
+/** Llamada minima (1 token) para confirmar que la cuenta de Anthropic tiene saldo. Se cachea 6 horas. */
+export async function checkAiBilling(): Promise<{ ok: boolean; error?: string }> {
+  if (aiHealth.checkedAt && Date.now() - aiHealth.checkedAt < BILLING_CHECK_EVERY_MS) {
+    return { ok: aiHealth.ok, error: aiHealth.error };
+  }
+  try {
+    await client.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 1,
+      messages: [{ role: "user", content: "ok" }],
+    });
+    recordAiResult();
+  } catch (err) {
+    recordAiResult(err);
+  }
+  return { ok: aiHealth.ok, error: aiHealth.error };
 }
 
 export async function processIncomingMessage(
@@ -195,58 +245,33 @@ export async function processIncomingMessage(
   const runner = client.beta.messages.toolRunner({
     model: MODEL,
     max_tokens: 1024,
-    system: buildSystemPrompt(),
+    // El prompt fijo (instrucciones + herramientas) pesa ~94% de la entrada de
+    // cada llamada: se marca para cache y se lee a una decima parte del precio.
+    system: [{ type: "text", text: buildSystemPrompt(), cache_control: { type: "ephemeral" } }],
     output_config: { effort: EFFORT },
     tools: buildScopedTools(phone, sessionId),
     messages: inputMessages,
   });
 
-  await runner;
-
-  // El runner puede generar varios turnos del asistente en un mismo
-  // intercambio (ej. uno que explica algo Y llama una herramienta, seguido
-  // de otro turno corto una vez que ve el resultado de la herramienta) --
-  // leer solo el ultimo turno (como se hacia antes) pierde el texto de los
-  // turnos intermedios. Se junta el texto de TODOS los turnos del asistente
-  // generados en este intercambio (no los del historial previo, por eso se
-  // hace slice desde donde terminaban los mensajes de entrada).
-  //
-  // Excepcion: el texto que acompana una llamada a SOLO herramientas de consulta
-  // (rastreo, tarifas, info) es relleno tipo "dejame revisar..." y se descarta;
-  // el texto que acompana cualquier otra herramienta (escalar, resolver una
-  // escalacion, cerrar la conversacion) se conserva porque ahi va el mensaje
-  // real al cliente (la explicacion, la despedida).
-  const assistantMessages = runner.params.messages
-    .slice(inputMessages.length)
-    .filter((m) => m.role === "assistant");
-  const replyParts: string[] = [];
-  assistantMessages.forEach((msg, index) => {
-    if (typeof msg.content === "string") {
-      replyParts.push(msg.content);
-      return;
+  const usage: UsageMetrics = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  try {
+    // Se recorre el runner (en vez de solo esperarlo) para sumar el consumo de
+    // CADA llamada a la API del intercambio.
+    for await (const message of runner) {
+      usage.inputTokens += message.usage.input_tokens ?? 0;
+      usage.outputTokens += message.usage.output_tokens ?? 0;
+      usage.cacheReadTokens += message.usage.cache_read_input_tokens ?? 0;
+      usage.cacheWriteTokens += message.usage.cache_creation_input_tokens ?? 0;
     }
-    const toolNames = msg.content.flatMap((b) => (b.type === "tool_use" ? [b.name] : []));
-    const isLastTurn = index === assistantMessages.length - 1;
-    const onlyLookups = toolNames.length > 0 && toolNames.every((n) => LOOKUP_TOOLS.has(n));
-    if (onlyLookups && !isLastTurn) return;
-    for (const block of msg.content) {
-      if (block.type === "text") replyParts.push(block.text);
-    }
-  });
-  // Se quitan parrafos repetidos (ej. la misma pregunta de cierre dicha antes y
-  // despues de una herramienta).
-  const seen = new Set<string>();
-  const reply = replyParts
-    .join("\n\n")
-    .split(/\n{2,}/)
-    .filter((p) => {
-      const key = p.trim().toLowerCase();
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .join("\n\n")
-    .trim();
+    recordAiResult();
+  } catch (err) {
+    recordAiResult(err);
+    throw err;
+  }
 
-  return { reply: reply || "Disculpa, no pude procesar tu mensaje. Un miembro del equipo te contactara pronto." };
+  // Solo los turnos del asistente de ESTE intercambio, no los del historial.
+  const turns = runner.params.messages.slice(inputMessages.length).filter((m) => m.role === "assistant");
+  const { reply, toolsUsed } = buildReply(turns as AssistantTurn[]);
+
+  return { reply, toolsUsed, usage, model: MODEL };
 }

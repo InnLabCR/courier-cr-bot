@@ -1,7 +1,6 @@
 import { Router } from "express";
 import twilio from "twilio";
-import { processIncomingMessage } from "../lib/anthropic";
-import { getRecentHistory, saveTurn } from "../services/conversation";
+import { answerMessage } from "../services/chat";
 import { sendWhatsAppMessage } from "../lib/twilio";
 import { tryCaptureSurveyResponse } from "../services/npsSurvey";
 import { Sentry } from "../lib/sentry";
@@ -17,12 +16,7 @@ export const whatsappRouter = Router();
  */
 async function handleAndReply(from: string, body: string): Promise<void> {
   try {
-    const { sessionId, history } = await getRecentHistory(from);
-    const { reply } = await processIncomingMessage(from, sessionId, history, body);
-
-    await saveTurn(sessionId, from, "user", body);
-    await saveTurn(sessionId, from, "assistant", reply);
-
+    const { reply } = await answerMessage(from, body);
     await sendWhatsAppMessage(from, reply);
   } catch (err) {
     console.error("Error procesando mensaje de WhatsApp:", err);

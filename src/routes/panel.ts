@@ -12,6 +12,8 @@ import {
   STATUS_LABELS,
 } from "../services/packages";
 import { renderLayout, renderLogin, escapeHtml } from "../lib/panelLayout";
+import { deletePersonalData } from "../services/retention";
+import { computeKpis, QUERY_LABELS } from "../services/kpi";
 
 export const panelRouter = Router();
 
@@ -52,6 +54,7 @@ panelRouter.post("/panel/login", loginRateLimiter, (req, res) => {
       signed: true,
       httpOnly: true,
       sameSite: "lax",
+      secure: req.secure,
       maxAge: COOKIE_MAX_AGE_MS,
     });
     res.redirect("/panel");
@@ -584,6 +587,7 @@ panelRouter.get("/panel/conversaciones", async (req, res, next) => {
 
     const body = `
       <h1>Conversaciones</h1>
+      ${req.query.ok === "borrado" ? `<div class="banner-ok">Datos del número eliminados.</div>` : ""}
       <p class="subtitle">Historial de sesiones con el bot. Las marcadas "Escalada" pasaron a una persona del equipo — revisa el motivo para ver si conviene ampliar lo que el bot sabe responder.</p>
       <div class="filter-tabs">
         <a href="/panel/conversaciones" class="${!soloEscaladas ? "active" : ""}">Todas</a>
@@ -665,11 +669,28 @@ panelRouter.get("/panel/conversaciones/:id", async (req, res, next) => {
         ${session.startedAt.toLocaleString("es-CR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
         &middot; ${session.status === "OPEN" ? "Conversación abierta" : "Conversación cerrada"}
       </p>
+      <form method="post" action="/panel/conversaciones/${session.id}/borrar-datos" style="margin-bottom:16px" onsubmit="return confirm('¿Borrar todos los datos de este número? Se eliminan sus conversaciones y escalaciones, y se anonimizan sus encuestas y los datos de destinatario en paquetes. No se puede deshacer.');">
+        <button type="submit" class="small-btn warn">Borrar datos de este número (solicitud del titular)</button>
+      </form>
       ${escalationBlocks}
       <div class="transcript">${messageBlocks}</div>
     `;
 
     res.send(renderLayout({ title: "Conversación", activeKey: "conversaciones", body }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+panelRouter.post("/panel/conversaciones/:id/borrar-datos", async (req, res, next) => {
+  try {
+    const session = await db.conversationSession.findUnique({ where: { id: req.params.id } });
+    if (!session) {
+      res.redirect("/panel/conversaciones");
+      return;
+    }
+    await deletePersonalData(session.phone);
+    res.redirect("/panel/conversaciones?ok=borrado");
   } catch (err) {
     next(err);
   }
@@ -693,87 +714,85 @@ panelRouter.post("/panel/escalaciones/:id/resolver", async (req, res, next) => {
   }
 });
 
-// --- Vista "Estadisticas": metricas agregadas del piloto ---
+// --- Vista "Estadisticas": KPI del asistente y de la operacion ---
+
+const PERIODS: { key: string; label: string; days: number | null }[] = [
+  { key: "7", label: "7 días", days: 7 },
+  { key: "30", label: "30 días", days: 30 },
+  { key: "90", label: "90 días", days: 90 },
+  { key: "todo", label: "Todo", days: null },
+];
+
+const fmtPct = (n: number | null) => (n === null ? "—" : `${n}%`);
+const fmtUsd = (n: number | null, digits = 2) => (n === null ? "—" : `US$${n.toFixed(digits)}`);
+
+function bars(rows: { label: string; count: number }[], emptyText: string): string {
+  const max = Math.max(1, ...rows.map((r) => r.count));
+  if (rows.every((r) => r.count === 0)) return `<p class="empty">${emptyText}</p>`;
+  return rows
+    .map(
+      (r) => `<div class="bar-row">
+        <span class="bar-label">${escapeHtml(r.label)}</span>
+        <span class="bar-track"><span class="bar-fill" style="width:${Math.round((r.count / max) * 100)}%"></span></span>
+        <span class="bar-count">${r.count}</span>
+      </div>`,
+    )
+    .join("");
+}
 
 panelRouter.get("/panel/estadisticas", async (req, res, next) => {
   try {
-    const [
-      totalPaquetes,
-      entregados,
-      enCurso,
-      incidencias,
-      encuestasRespondidas,
-      escalacionesAbiertas,
-      escalacionesTotal,
-      porEstadoRaw,
-    ] = await Promise.all([
-      db.package.count(),
-      db.package.count({ where: { status: "DELIVERED" } }),
-      db.package.count({ where: { status: { in: ["PICKED_UP", "IN_TRANSIT", "CUSTOMS", "OUT_FOR_DELIVERY"] } } }),
-      db.package.count({ where: { status: "EXCEPTION" } }),
-      db.satisfactionSurvey.findMany({ where: { status: "RESPONDED" }, select: { score: true } }),
-      db.escalation.count({ where: { status: "OPEN" } }),
-      db.escalation.count(),
-      db.package.groupBy({ by: ["status"], _count: { _all: true } }),
-    ]);
+    const periodKey = typeof req.query.dias === "string" ? req.query.dias : "30";
+    const period = PERIODS.find((p) => p.key === periodKey) ?? PERIODS[1];
+    const k = await computeKpis(period.days);
 
-    const tasaIncidencias = totalPaquetes > 0 ? Math.round((incidencias / totalPaquetes) * 100) : 0;
-    const npsPromedio = encuestasRespondidas.length
-      ? (encuestasRespondidas.reduce((sum, e) => sum + (e.score ?? 0), 0) / encuestasRespondidas.length).toFixed(1)
-      : "—";
+    const tabs = PERIODS.map(
+      (p) => `<a href="/panel/estadisticas?dias=${p.key}" class="${p.key === period.key ? "active" : ""}">${p.label}</a>`,
+    ).join("");
 
-    const porEstado = new Map(porEstadoRaw.map((r) => [r.status, r._count._all]));
-    const maxEstado = Math.max(1, ...Array.from(porEstado.values()));
-    const estadoBars = (Object.keys(STATUS_LABELS) as PackageStatus[])
-      .map((status) => {
-        const count = porEstado.get(status) ?? 0;
-        const pct = Math.round((count / maxEstado) * 100);
-        return `<div class="bar-row">
-          <span class="bar-label">${STATUS_LABELS[status]}</span>
-          <span class="bar-track"><span class="bar-fill" style="width:${pct}%"></span></span>
-          <span class="bar-count">${count}</span>
-        </div>`;
-      })
-      .join("");
+    const tile = (label: string, value: string, sub = "") =>
+      `<div class="stat-tile"><div class="stat-label">${label}</div><div class="stat-value mono">${value}</div>${sub ? `<div class="stat-sub">${sub}</div>` : ""}</div>`;
+
+    const perDayRows = k.perDay.map((d) => ({ label: d.day.slice(8) + "/" + d.day.slice(5, 7), count: d.count }));
+    const queryRows = k.queryCounts.map((q) => ({ label: QUERY_LABELS[q.kind], count: q.count }));
+    const statusRows = (Object.keys(STATUS_LABELS) as PackageStatus[]).map((s) => ({
+      label: STATUS_LABELS[s],
+      count: k.packagesByStatus.find((r) => r.status === s)?.count ?? 0,
+    }));
 
     const body = `
       <h1>Estadísticas</h1>
-      <p class="subtitle">Panorama general del piloto, desde que se empezó a usar el bot.</p>
+      <p class="subtitle">Indicadores del asistente y de la operación. Periodo: ${period.label.toLowerCase()}.</p>
+      <div class="filter-tabs">${tabs}</div>
 
       <div class="stat-grid">
-        <div class="stat-tile">
-          <div class="stat-label">Paquetes totales</div>
-          <div class="stat-value mono">${totalPaquetes}</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">Entregados</div>
-          <div class="stat-value mono">${entregados}</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">En curso</div>
-          <div class="stat-value mono">${enCurso}</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">Tasa de incidencias</div>
-          <div class="stat-value mono">${tasaIncidencias}%</div>
-          <div class="stat-sub">${incidencias} de ${totalPaquetes} paquetes</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">NPS promedio</div>
-          <div class="stat-value mono">${npsPromedio}</div>
-          <div class="stat-sub">${encuestasRespondidas.length} encuestas respondidas</div>
-        </div>
-        <div class="stat-tile">
-          <div class="stat-label">Escalaciones abiertas</div>
-          <div class="stat-value mono">${escalacionesAbiertas}</div>
-          <div class="stat-sub">${escalacionesTotal} en total</div>
-        </div>
+        ${tile("Mensajes contestados", String(k.messagesAnswered), `${k.messagesReceived} recibidos`)}
+        ${tile("Conversaciones", String(k.conversations))}
+        ${tile("Resueltas sin humano", fmtPct(k.resolvedWithoutHumanPct), "conversaciones que no pasaron a una persona")}
+        ${tile("Tiempo de respuesta", k.avgLatencySec === null ? "—" : `${k.avgLatencySec} s`, "promedio por mensaje")}
+        ${tile("Costo de IA (estimado)", fmtUsd(k.aiCostUsd), `${fmtUsd(k.aiCostPerMessageUsd, 4)} por mensaje · caché ${fmtPct(k.cacheHitPct)}`)}
+        ${tile("Entregas a tiempo", fmtPct(k.onTimePct), `${k.deliveredMeasured} entregas medidas`)}
+        ${tile("NPS promedio", k.nps === null ? "—" : String(k.nps), `${k.npsResponses} encuestas respondidas`)}
+        ${tile("Escalaciones abiertas", String(k.escalationsOpen), `${k.escalationsTotal} en total`)}
+        ${tile("Paquetes", String(k.packagesTotal))}
+      </div>
+
+      <div class="card" style="padding:20px 24px;margin-bottom:20px">
+        <h3 style="margin-top:0">Mensajes contestados por día <span style="font-weight:400;color:var(--ink-faint);font-size:12.5px">(últimos 14 días)</span></h3>
+        ${bars(perDayRows, "Sin mensajes en los últimos 14 días.")}
+      </div>
+
+      <div class="card" style="padding:20px 24px;margin-bottom:20px">
+        <h3 style="margin-top:0">Consultas más frecuentes</h3>
+        ${bars(queryRows, "Sin conversaciones en este periodo.")}
       </div>
 
       <div class="card" style="padding:20px 24px">
         <h3 style="margin-top:0">Paquetes por estado</h3>
-        ${estadoBars}
+        ${bars(statusRows, "No hay paquetes.")}
       </div>
+
+      <p class="subtitle" style="margin-top:20px">El costo de IA es una estimación con los precios por millón de tokens configurados en <span class="mono">AI_PRICE_INPUT_PER_MTOK</span> y <span class="mono">AI_PRICE_OUTPUT_PER_MTOK</span>. Los datos de consumo, tiempo de respuesta y tipo de consulta se registran desde el 12-nov-2026.</p>
     `;
 
     res.send(renderLayout({ title: "Estadísticas", activeKey: "estadisticas", body }));

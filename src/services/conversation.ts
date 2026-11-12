@@ -64,11 +64,22 @@ export async function closeSession(sessionId: string): Promise<void> {
   });
 }
 
+export interface TurnMetrics {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  toolsUsed?: string[];
+  latencyMs?: number;
+  model?: string;
+}
+
 export async function saveTurn(
   sessionId: string,
   phone: string,
   role: "user" | "assistant",
   content: string,
+  metrics?: TurnMetrics,
 ): Promise<void> {
   await db.conversationMessage.create({
     data: {
@@ -76,6 +87,13 @@ export async function saveTurn(
       phone,
       role: role === "user" ? ConversationRole.USER : ConversationRole.ASSISTANT,
       content,
+      inputTokens: metrics?.inputTokens,
+      outputTokens: metrics?.outputTokens,
+      cacheReadTokens: metrics?.cacheReadTokens,
+      cacheWriteTokens: metrics?.cacheWriteTokens,
+      toolsUsed: metrics?.toolsUsed?.length ? metrics.toolsUsed.join(",") : undefined,
+      latencyMs: metrics?.latencyMs,
+      model: metrics?.model,
     },
   });
   await db.conversationSession.update({

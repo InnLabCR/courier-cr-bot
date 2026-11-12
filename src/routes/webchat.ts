@@ -1,7 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
-import { processIncomingMessage } from "../lib/anthropic";
-import { getRecentHistory, saveTurn } from "../services/conversation";
+import { timingSafeEqual } from "node:crypto";
+import { answerMessage } from "../services/chat";
 
 export const webchatRouter = Router();
 
@@ -17,9 +17,52 @@ function toDemoPhone(visitorId: string): string {
   return `web:${clean || "anonimo"}`;
 }
 
-// Este endpoint es publico (pensado para compartirselo al cliente sin friccion
-// de login) y cada mensaje cuesta tokens de Claude -- se limita para evitar
-// abuso, no para uso normal de una demo.
+// Acceso opcional: si DEMO_ACCESS_KEY esta definida, la demo solo abre con el
+// enlace /demo?k=<clave> (que deja una cookie firmada de 7 dias); sin ella
+// sigue siendo publica. Se compara en tiempo constante.
+function sameKey(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
+webchatRouter.use("/demo", (req, res, next) => {
+  const key = process.env.DEMO_ACCESS_KEY?.trim();
+  if (!key) {
+    next();
+    return;
+  }
+  const provided = typeof req.query.k === "string" ? req.query.k : undefined;
+  if (provided && sameKey(provided, key)) {
+    res.cookie("demo_access", "ok", {
+      signed: true,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: req.secure,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+    if (req.method === "GET" && req.path === "/") {
+      res.redirect("/demo");
+      return;
+    }
+    next();
+    return;
+  }
+  if (req.signedCookies?.demo_access === "ok") {
+    next();
+    return;
+  }
+  res
+    .status(401)
+    .type("html")
+    .send(
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Acceso restringido</title><body style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:0 20px;color:#1a2420"><h1 style="font-size:20px">Acceso restringido</h1><p>Esta demostración requiere el enlace completo que te compartió el equipo de ${COURIER_NAME}.</p></body>`,
+    );
+});
+
+// Este endpoint es publico por defecto (pensado para compartirselo al cliente
+// sin friccion de login) y cada mensaje cuesta tokens de Claude -- se limita
+// para evitar abuso, no para uso normal de una demo.
 const messageLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   limit: 40,
@@ -40,11 +83,7 @@ webchatRouter.post("/demo/api/message", messageLimiter, async (req, res) => {
   const phone = toDemoPhone(visitorId);
 
   try {
-    const { sessionId, history } = await getRecentHistory(phone);
-    const { reply } = await processIncomingMessage(phone, sessionId, history, body);
-
-    await saveTurn(sessionId, phone, "user", body);
-    await saveTurn(sessionId, phone, "assistant", reply);
+    const { reply } = await answerMessage(phone, body);
 
     res.json({ reply });
   } catch (err) {
@@ -276,7 +315,7 @@ function renderDemoPage(): string {
         </button>
       </div>
     </div>
-    <p class="disclaimer"><b>Esto es una simulación</b> para probar el bot sin necesitar WhatsApp real. Habla directo con la misma inteligencia artificial que usará el número de WhatsApp cuando esté conectado.</p>
+    <p class="disclaimer"><b>Esto es una simulación</b> para probar el bot sin necesitar WhatsApp real. Habla directo con la misma inteligencia artificial que usará el número de WhatsApp cuando esté conectado. <a href="/privacidad" target="_blank" rel="noopener">Aviso de privacidad</a>.</p>
   </div>
 
 <script>

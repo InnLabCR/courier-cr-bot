@@ -130,6 +130,7 @@ model ConversationSession {
   lastMessageAt DateTime                  @default(now())
   warnedAt      DateTime? // se avisa una sola vez antes de cerrar por inactividad
   closedAt      DateTime?
+  privacyNoticeAt DateTime? // cuando se le mostro al cliente el aviso de privacidad (seguir conversando = aceptacion)
   messages      ConversationMessage[]
 
   @@index([phone, status])
@@ -144,7 +145,31 @@ model ConversationMessage {
   content   String
   createdAt DateTime            @default(now())
 
+  // Metricas de la respuesta del asistente (null en los mensajes del cliente);
+  // alimentan los KPI de consumo de IA, tiempo de respuesta y tipo de consulta.
+  inputTokens      Int?
+  outputTokens     Int?
+  cacheReadTokens  Int?
+  cacheWriteTokens Int?
+  toolsUsed        String? // nombres de las herramientas usadas, separados por coma
+  latencyMs        Int?
+  model            String?
+
   @@index([sessionId, createdAt])
+  @@index([createdAt])
+}
+
+// Registro de borrados de datos personales (por plazo de retencion o a pedido
+// del titular). No guarda el numero: solo cuantos registros se eliminaron.
+model DeletionLog {
+  id           String   @id @default(cuid())
+  reason       String // RETENTION o REQUEST
+  messages     Int
+  sessions     Int
+  escalations  Int
+  surveys      Int      @default(0)
+  packages     Int      @default(0)
+  createdAt    DateTime @default(now())
 }
 
 model Escalation {

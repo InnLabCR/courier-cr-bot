@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { db } from "../lib/db";
+import { deletePersonalData } from "../services/retention";
 
 export const adminRouter = Router();
 
@@ -37,6 +38,15 @@ adminRouter.get("/admin/packages", async (req, res) => {
     orderBy: { updatedAt: "desc" },
   });
   res.json(packages);
+});
+
+adminRouter.post("/admin/personal-data/delete", async (req, res) => {
+  const { phone } = req.body as { phone?: string };
+  if (!phone || !phone.trim()) {
+    res.status(400).json({ error: "phone es requerido" });
+    return;
+  }
+  res.json(await deletePersonalData(phone));
 });
 
 adminRouter.get("/admin/stats", async (_req, res) => {

@@ -11,6 +11,9 @@ import { adminRouter } from "./routes/admin";
 import { panelRouter } from "./routes/panel";
 import { webchatRouter } from "./routes/webchat";
 import { db as dbClient } from "./lib/db";
+import { privacyRouter } from "./routes/privacy";
+import { checkAiBilling } from "./lib/anthropic";
+import { startRetentionScheduler } from "./services/retention";
 import { startInactivitySweeper } from "./services/conversationScheduler";
 import { startPackageProgressionScheduler } from "./services/packageProgressionScheduler";
 
@@ -46,9 +49,22 @@ app.get("/health", async (_req, res) => {
   } catch {
     db = "error";
   }
+  // Estado de la IA (saldo de Anthropic): consulta minima cacheada 6 horas. Si no
+  // responde a tiempo queda "unknown" (no se marca como error).
+  let ai: "ok" | "error" | "unknown" = "unknown";
+  try {
+    const r = await Promise.race([
+      checkAiBilling(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
+    ]);
+    if (r) ai = r.ok ? "ok" : "error";
+  } catch {
+    ai = "unknown";
+  }
   res.json({
     status: "ok",
     db,
+    ai,
     serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     serverLocalTime: new Date().toString(),
   });
@@ -58,6 +74,7 @@ app.use(whatsappRouter);
 app.use(adminRouter);
 app.use(panelRouter);
 app.use(webchatRouter);
+app.use(privacyRouter);
 
 Sentry.setupExpressErrorHandler(app);
 
@@ -71,6 +88,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 
 startInactivitySweeper();
 startPackageProgressionScheduler();
+startRetentionScheduler();
 
 const PORT = Number(process.env.PORT ?? 3000);
 app.listen(PORT, () => {
