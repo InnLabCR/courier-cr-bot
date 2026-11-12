@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/prismaClient";
 
 // Restaura un respaldo creado con `npm run db:backup`:
 //   npm run db:restore -- backups/courier-2026-11-11.json
@@ -8,7 +8,7 @@ import { PrismaClient } from "@prisma/client";
 // asi que se puede correr sobre una base de datos vacia (o parcialmente perdida).
 // Si el respaldo se bajo de GitHub, esta cifrado: primero se descifra (ver docs/guia-de-operacion.md).
 
-const db = new PrismaClient();
+const db = createPrismaClient();
 
 // Orden pensado para respetar las llaves foraneas.
 const TABLES = [

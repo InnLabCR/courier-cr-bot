@@ -164,7 +164,7 @@ Todos requieren el header `x-admin-key: <ADMIN_API_KEY>`.
 
 ## Seguridad: riesgos conocidos
 
-- `npm audit` reporta 3 vulnerabilidades altas, todas de la cadena del CLI de Prisma (`deepmerge-ts`), que solo procesa el archivo de configuracion propio (no entrada externa). Se corrige migrando a Prisma 7, un cambio mayor que requiere una ventana de pruebas aparte.
+- `npm audit` no reporta vulnerabilidades (11-nov-2026, tras migrar a Prisma 7). Prisma 7 usa un adaptador de `pg` en el runtime (`src/lib/prismaClient.ts`, con `DATABASE_URL`) y `prisma.config.ts` para migraciones (`DIRECT_URL`); la CLI ya no lee `.env` sola, el archivo de configuracion lo carga.
 - El panel usa una sola clave compartida (`ADMIN_API_KEY`), sin usuarios individuales.
 - El repositorio es publico: no contiene claves, pero expone el codigo y el prompt.
 

@@ -3,13 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  // Conexion "pooled" (pgbouncer) para las consultas normales de la app --
-  // necesaria en hosting serverless/con muchas conexiones cortas, pero no
-  // soporta los prepared statements que usan las migraciones.
-  url       = env("DATABASE_URL")
-  // Conexion directa (sin pooler) usada solo por `prisma migrate` / `db push`.
-  directUrl = env("DIRECT_URL")
+  provider = "postgresql"
+  // Prisma 7: las URLs ya no van aqui. La conexion directa para migraciones esta en
+  // prisma.config.ts (DIRECT_URL) y la del runtime se pasa al adaptador en src/lib/prismaClient.ts (DATABASE_URL).
 }
 
 enum PackageStatus {

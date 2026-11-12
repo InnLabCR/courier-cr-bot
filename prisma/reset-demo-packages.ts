@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { PrismaClient, PackageStatus, SurveyStatus } from "@prisma/client";
+import { PackageStatus, SurveyStatus } from "@prisma/client";
 
 // Devuelve los paquetes de ejemplo a un estado variado y fresco (fechas
 // relativas a "ahora"), sin tocar tarifas, informacion general ni
@@ -8,7 +8,7 @@ import { PrismaClient, PackageStatus, SurveyStatus } from "@prisma/client";
 // Es idempotente: actualiza por numero de guia y reemplaza solo el historial
 // de esos paquetes.
 
-const db = new PrismaClient();
+const db = createPrismaClient();
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000);
 const daysAgo = (d: number) => hoursAgo(d * 24);

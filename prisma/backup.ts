@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/prismaClient";
 
 // Respaldo manual de TODAS las tablas a un archivo JSON local:
 //   npm run db:backup
@@ -8,7 +8,7 @@ import { PrismaClient } from "@prisma/client";
 // El archivo contiene datos personales (conversaciones, telefonos): guardarlo
 // cifrado o en un lugar privado, y NUNCA subirlo al repositorio (backups/ esta en .gitignore).
 
-const db = new PrismaClient();
+const db = createPrismaClient();
 
 async function main() {
   const data = {

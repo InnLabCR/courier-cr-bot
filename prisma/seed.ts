@@ -1,7 +1,7 @@
 import "dotenv/config";
-import { PrismaClient, PackageStatus, SurveyStatus } from "@prisma/client";
+import { PackageStatus, SurveyStatus } from "@prisma/client";
 
-const db = new PrismaClient();
+const db = createPrismaClient();
 
 function hoursAgo(h: number): Date {
   // h negativo da una fecha en el futuro -- util para "estimatedDelivery" que aun no pasa.
