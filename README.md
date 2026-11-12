@@ -136,7 +136,7 @@ Todos requieren el header `x-admin-key: <ADMIN_API_KEY>`.
 
 ## Estadisticas (KPI)
 
-`/panel/estadisticas` (con filtro de 7, 30, 90 dias o todo) muestra: mensajes contestados, conversaciones, % resueltas sin humano, tiempo de respuesta, costo de IA estimado (por mensaje y total, con % de acierto del cache), entregas a tiempo, NPS, escalaciones abiertas, mensajes por dia, consultas mas frecuentes y paquetes por estado. Las metricas de IA, tiempo de respuesta y tipo de consulta se guardan en cada mensaje del asistente (`ConversationMessage`) desde el 12-nov-2026. El costo usa `AI_PRICE_INPUT_PER_MTOK` y `AI_PRICE_OUTPUT_PER_MTOK`.
+`/panel/estadisticas` (con filtro de 7, 30, 90 dias o todo) muestra: mensajes contestados, conversaciones, % resueltas sin humano, tiempo de respuesta, costo de IA estimado (por mensaje y total, con % de acierto del cache), entregas a tiempo, NPS, escalaciones abiertas, mensajes por dia, consultas mas frecuentes y paquetes por estado. Las metricas de IA, tiempo de respuesta y tipo de consulta se guardan en cada mensaje del asistente (`ConversationMessage`) desde el 11-nov-2026. El costo usa `AI_PRICE_INPUT_PER_MTOK` y `AI_PRICE_OUTPUT_PER_MTOK`.
 
 ## Mantenimiento y alertas
 

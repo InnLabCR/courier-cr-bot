@@ -792,7 +792,7 @@ panelRouter.get("/panel/estadisticas", async (req, res, next) => {
         ${bars(statusRows, "No hay paquetes.")}
       </div>
 
-      <p class="subtitle" style="margin-top:20px">El costo de IA es una estimación con los precios por millón de tokens configurados en <span class="mono">AI_PRICE_INPUT_PER_MTOK</span> y <span class="mono">AI_PRICE_OUTPUT_PER_MTOK</span>. Los datos de consumo, tiempo de respuesta y tipo de consulta se registran desde el 12-nov-2026.</p>
+      <p class="subtitle" style="margin-top:20px">El costo de IA es una estimación con los precios por millón de tokens configurados en <span class="mono">AI_PRICE_INPUT_PER_MTOK</span> y <span class="mono">AI_PRICE_OUTPUT_PER_MTOK</span>. Los datos de consumo, tiempo de respuesta y tipo de consulta se registran desde el 11-nov-2026.</p>
     `;
 
     res.send(renderLayout({ title: "Estadísticas", activeKey: "estadisticas", body }));
