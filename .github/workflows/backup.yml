@@ -1,0 +1,51 @@
+name: Backup base de datos
+
+# Respaldo diario GRATIS de la base de datos (mientras Supabase siga en plan gratis, sin respaldos).
+# Genera un JSON con todas las tablas, lo CIFRA con una frase secreta y lo guarda 30 dias como
+# artefacto del workflow. Contiene datos personales: NUNCA se sube sin cifrar.
+#
+# Requiere 2 secretos del repositorio (Settings > Secrets and variables > Actions):
+#   DATABASE_URL       cadena de conexion de la base de datos (la misma de Render)
+#   BACKUP_PASSPHRASE  frase larga y secreta; sin ella el respaldo no se puede abrir. Guardarla en un gestor de claves.
+# Para restaurar: docs/guia-de-operacion.md
+on:
+  schedule:
+    - cron: "17 9 * * *"   # 09:17 UTC = 03:17 en Costa Rica (GitHub puede retrasarlo)
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependencias
+        run: npm ci
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Verificar secretos
+        run: |
+          [ -n "$DATABASE_URL" ] || { echo "::error::Falta el secreto DATABASE_URL"; exit 1; }
+          [ -n "$BACKUP_PASSPHRASE" ] || { echo "::error::Falta el secreto BACKUP_PASSPHRASE"; exit 1; }
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      - name: Respaldar y cifrar
+        run: |
+          npm run db:backup
+          f=$(ls backups/courier-*.json | head -n 1)
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$f" -out "$f.enc" -pass env:BACKUP_PASSPHRASE
+          shred -u "$f" || rm -f "$f"
+          ls -l backups
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: respaldo-courier-${{ github.run_id }}
+          path: backups/*.enc
+          retention-days: 30
+          if-no-files-found: error

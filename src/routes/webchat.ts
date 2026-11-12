@@ -315,7 +315,7 @@ function renderDemoPage(): string {
         </button>
       </div>
     </div>
-    <p class="disclaimer"><b>Esto es una simulación</b> para probar el bot sin necesitar WhatsApp real. Habla directo con la misma inteligencia artificial que usará el número de WhatsApp cuando esté conectado. <a href="/privacidad" target="_blank" rel="noopener">Aviso de privacidad</a>.</p>
+    <p class="disclaimer"><b>Esto es una simulación</b> para probar el bot sin necesitar WhatsApp real. Habla directo con la misma inteligencia artificial que usará el número de WhatsApp cuando esté conectado. <a href="/privacidad" target="_blank" rel="noopener">Aviso de privacidad</a> · <a href="/terminos" target="_blank" rel="noopener">Términos</a>.</p>
   </div>
 
 <script>

@@ -143,7 +143,8 @@ Todos requieren el header `x-admin-key: <ADMIN_API_KEY>`.
 - `GET /health` responde siempre 200 con `db` (consulta a la base de datos) y `ai` (consulta minima a Anthropic, cacheada 6 horas, para detectar saldo agotado).
 - El workflow `.github/workflows/keep-alive.yml` consulta `/health` periodicamente (mantiene despierto Render y evita la pausa de Supabase gratis) y **falla si `db` o `ai` estan en error**: GitHub avisa por correo. GitHub retrasa los cron gratuitos, por eso no basta para mantener Render despierto: abrir `/health` antes de una demo.
 - Errores de la aplicacion: definir `SENTRY_DSN` activa Sentry (sin el, queda desactivado).
-- Respaldos mientras no haya respaldos automaticos (Supabase gratis no los tiene): `npm run db:backup` guarda un JSON en `backups/` (ignorado por git; contiene datos personales, guardarlo en un lugar privado).
+- Respaldos: el workflow `.github/workflows/backup.yml` saca un respaldo diario cifrado (secretos `DATABASE_URL` y `BACKUP_PASSPHRASE`, 30 dias de retencion). Restauracion y respaldo manual: `docs/guia-de-operacion.md`.
+- Paginas publicas: `/privacidad` y `/terminos` (ambas requieren revision legal antes de vender).
 
 ## Variables de entorno opcionales
 
@@ -159,6 +160,7 @@ Todos requieren el header `x-admin-key: <ADMIN_API_KEY>`.
 | `npm run db:seed` | Datos de ejemplo iniciales |
 | `npm run db:reset-demo` | Restaura los paquetes de ejemplo con fechas frescas (antes de cada demo) |
 | `npm run db:backup` | Respaldo manual en JSON |
+| `npm run db:restore -- <archivo>` | Restaura un respaldo (solo inserta lo que falte) |
 
 ## Seguridad: riesgos conocidos
 

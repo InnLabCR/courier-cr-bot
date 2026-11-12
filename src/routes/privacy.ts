@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { getRetentionDays } from "../lib/privacy";
 import { escapeHtml } from "../lib/panelLayout";
+import { legalPage } from "../lib/legalLayout";
 
 export const privacyRouter = Router();
 
@@ -14,29 +15,8 @@ function renderPrivacyPage(): string {
     ? `escribiendo a <a href="mailto:${escapeHtml(contact)}">${escapeHtml(contact)}</a> o por este mismo chat de WhatsApp`
     : "escribiendo por este mismo chat de WhatsApp";
 
-  return `<!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Aviso de privacidad · ${escapeHtml(COURIER_NAME)}</title>
-<style>
-  body { margin: 0; background: #f7f8f7; color: #1a2420; font: 16px/1.6 -apple-system, "Segoe UI", system-ui, sans-serif; }
-  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 80px; }
-  h1 { font-size: 26px; margin: 0 0 4px; }
-  h2 { font-size: 17px; margin: 28px 0 6px; }
-  p, li { color: #34443d; }
-  ul { padding-left: 20px; }
-  .meta { color: #6b7a73; font-size: 14px; margin-bottom: 24px; }
-  a { color: #1f6f5c; }
-</style>
-</head>
-<body>
-<main>
-  <h1>Aviso de privacidad</h1>
-  <p class="meta">Asistente virtual de ${escapeHtml(COURIER_NAME)} · Actualizado el ${UPDATED}</p>
-
-  <h2>Quién trata tus datos</h2>
+  const body = `
+    <h2>Quién trata tus datos</h2>
   <p>${escapeHtml(COURIER_NAME)} es el responsable de tus datos. InnLab CR opera la plataforma del asistente virtual por cuenta de ${escapeHtml(COURIER_NAME)}.</p>
 
   <h2>Qué datos guardamos</h2>
@@ -65,9 +45,10 @@ function renderPrivacyPage(): string {
 
   <h2>Tus derechos</h2>
   <p>Puedes pedir acceso a tus datos, que los corrijamos o que los eliminemos, de acuerdo con la Ley 8968 de Protección de la Persona frente al Tratamiento de sus Datos Personales. Hazlo ${contactLine}, y atenderemos tu solicitud.</p>
-</main>
-</body>
-</html>`;
+
+  <h2>Más información</h2>
+  <p>Las reglas de uso del asistente están en los <a href="/terminos">términos del servicio</a>.</p>`;
+  return legalPage({ title: "Aviso de privacidad", courierName: COURIER_NAME, updated: UPDATED, body });
 }
 
 privacyRouter.get("/privacidad", (_req, res) => {

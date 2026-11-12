@@ -12,6 +12,7 @@ import { panelRouter } from "./routes/panel";
 import { webchatRouter } from "./routes/webchat";
 import { db as dbClient } from "./lib/db";
 import { privacyRouter } from "./routes/privacy";
+import { termsRouter } from "./routes/terms";
 import { checkAiBilling } from "./lib/anthropic";
 import { startRetentionScheduler } from "./services/retention";
 import { startInactivitySweeper } from "./services/conversationScheduler";
@@ -75,6 +76,7 @@ app.use(adminRouter);
 app.use(panelRouter);
 app.use(webchatRouter);
 app.use(privacyRouter);
+app.use(termsRouter);
 
 Sentry.setupExpressErrorHandler(app);
 

@@ -40,11 +40,22 @@ Claves en uso: `ADMIN_API_KEY` (panel y API `/admin`), `ANTHROPIC_API_KEY`, `TWI
 
 - **Retención:** la purga corre sola cada 6 horas y elimina lo que supere `RETENTION_DAYS` (90 por defecto).
 - **Solicitud de un titular** (acceso, corrección o borrado): el bot la pasa a una persona del equipo. Para borrar: panel → Conversaciones → abrir la conversación → **Borrar datos de este número**; o `POST /admin/personal-data/delete` con el header `x-admin-key`. Queda un registro con cantidades en la tabla `DeletionLog`.
-- **Política pública:** `/privacidad`. Definir `PUBLIC_BASE_URL` y `PRIVACY_CONTACT`. El texto debe revisarlo asesoría legal antes de usarse con clientes reales.
+- **Política pública:** `/privacidad`. Los términos de uso están en `/terminos`. Definir `PUBLIC_BASE_URL` y `PRIVACY_CONTACT`. Ambos textos deben revisarlos asesoría legal antes de usarse con clientes reales.
 
 ## Respaldos
 
-`npm run db:backup` guarda un JSON con todas las tablas en `backups/`. Contiene datos personales: guardarlo en un lugar privado y no subirlo a git. Los respaldos automáticos requieren Supabase Pro.
+**Automático (gratis):** el workflow `.github/workflows/backup.yml` saca un respaldo cada día (≈ 3 a. m. de Costa Rica), lo **cifra** con AES-256 y lo guarda 30 días como artefacto en GitHub → pestaña *Actions* → *Backup base de datos*. Necesita dos secretos del repositorio (Settings → Secrets and variables → Actions): `DATABASE_URL` (la cadena de conexión que usa Render) y `BACKUP_PASSPHRASE` (una frase larga que solo tú guardas; sin ella el respaldo no se puede abrir). Si falla, GitHub avisa por correo. También se puede lanzar a mano con *Run workflow*.
+
+**Restaurar:** descarga el artefacto, descifra y restaura (no borra ni sobrescribe nada, solo inserta lo que falte):
+
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in courier-AAAA-MM-DD.json.enc -out courier.json
+npm run db:restore -- courier.json
+```
+
+**Manual:** `npm run db:backup` guarda un JSON con todas las tablas en `backups/` (sin cifrar; contiene datos personales: guardarlo en un lugar privado y no subirlo a git).
+
+Este respaldo cubre la falta de copias de Supabase gratis, pero no reemplaza al plan Pro (restauración puntual y copias gestionadas).
 
 ## Costos y límites
 
