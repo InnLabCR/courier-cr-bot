@@ -17,14 +17,14 @@ Cliente (WhatsApp) --> Twilio --> Webhook Express (/webhook/whatsapp)
 ```
 
 - **Twilio** recibe y envia mensajes de WhatsApp Business.
-- **Claude** (`claude-opus-4-8` via `@anthropic-ai/sdk`) lleva la conversacion y decide cuando llamar "herramientas" (tools) para rastrear un paquete, consultar tarifas, consultar informacion general o escalar a un humano. Nunca inventa el estado de un paquete ni precios: todo pasa por la base de datos.
+- **Claude** (`claude-sonnet-5-5` por defecto, configurable con `CLAUDE_MODEL`; via `@anthropic-ai/sdk`, con cache del prompt fijo) lleva la conversacion y decide cuando llamar "herramientas" (tools) para rastrear un paquete, consultar tarifas, consultar informacion general o escalar a un humano. Nunca inventa el estado de un paquete ni precios: todo pasa por la base de datos.
 - **PostgreSQL + Prisma** guarda los paquetes y su historial de movimientos, el catalogo de tarifas, la base de conocimiento (FAQ), el historial de conversacion y los escalamientos.
 - Endpoints `/admin/*` (protegidos con una API key) permiten consultar paquetes y estadisticas basicas para integraciones futuras.
 - El panel `/panel` le da control al equipo de operaciones sin tocar la base de datos directamente.
 
 ## Tracking ficticio por ahora / como conectar el API real
 
-El cliente pidio conectar el bot a una plataforma de tracking de paquetes global, pero **todavia no se conoce cual API usan** (no hay proveedor confirmado). Para no bloquear el desarrollo, el "estado del paquete" hoy vive en nuestra propia base de datos (tablas `Package` y `TrackingEvent`), y un job de fondo (`packageProgressionScheduler`) los va avanzando con el tiempo (PENDIENTE → RECOLECTADO → EN TRANSITO → EN REPARTO → ENTREGADO, con alguna incidencia ocasional) para que la demo se sienta como una sincronizacion real. El staff tambien puede forzar cualquier estado desde el panel (`/panel/paquetes/:id`) para una demo en vivo.
+El cliente pidio conectar el bot a una plataforma de tracking de paquetes global, pero **todavia no se conoce cual API usan** (no hay proveedor confirmado). Para no bloquear el desarrollo, el "estado del paquete" hoy vive en nuestra propia base de datos (tablas `Package` y `TrackingEvent`), y un job de fondo (`packageProgressionScheduler`) los va avanzando con el tiempo (PENDIENTE → RECOLECTADO → EN TRANSITO → EN REPARTO → ENTREGADO, con alguna incidencia ocasional) para que la demo se sienta como una sincronizacion real. El staff tambien puede forzar cualquier estado desde el panel (`/panel/paquetes/:id`) para una demo en vivo. Con `PACKAGE_SIMULATION=off` el avance automatico se apaga (los estados quedan fijos) y `npm run db:reset-demo` devuelve los paquetes de ejemplo a estados variados con fechas frescas.
 
 Toda esta logica esta detras de una interfaz en `src/lib/trackingProvider.ts`:
 
@@ -126,3 +126,47 @@ Todos requieren el header `x-admin-key: <ADMIN_API_KEY>`.
 - No hay agendamiento de recolección de paquetes (se evaluo y se descarto para mantener el alcance simple: tracking + consultas).
 - No hay registro de clientes/CRM de contactos — el tracking no requiere cuenta, igual que un courier real.
 - La conexion al API de tracking real queda pendiente de que el cliente confirme el proveedor (ver seccion de arriba).
+
+## Privacidad y retencion de datos
+
+- **Aviso de privacidad:** en el primer mensaje de cada conversacion el bot agrega un aviso corto (que se guardan el numero y los mensajes durante `RETENTION_DAYS` dias y quienes los procesan) con enlace a **`/privacidad`**, la politica completa. Seguir conversando se toma como aceptacion y se guarda la fecha en `ConversationSession.privacyNoticeAt`. Requiere `PUBLIC_BASE_URL` para incluir el enlace. El texto de la politica es una base: **debe revisarlo asesoria legal** (Ley 8968) antes de usarse con clientes reales.
+- **Retencion automatica:** cada 6 horas se eliminan las conversaciones, mensajes y escalaciones mas viejos que `RETENTION_DAYS` (90 por defecto); las encuestas se conservan pero anonimizadas, y los datos del destinatario de paquetes entregados se limpian. Cada purga deja un registro solo con cantidades en `DeletionLog`.
+- **Borrado a pedido del titular:** boton "Borrar datos de este numero" en el detalle de cada conversacion del panel, o `POST /admin/personal-data/delete` con `{ "phone": "+506..." }` y el header `x-admin-key`. Si un cliente lo pide por el chat, el bot escala a una persona.
+- **Datos sensibles:** el bot no pide ni acepta cedula, tarjetas, claves ni codigos; si el cliente los escribe, le pide que no los comparta.
+
+## Estadisticas (KPI)
+
+`/panel/estadisticas` (con filtro de 7, 30, 90 dias o todo) muestra: mensajes contestados, conversaciones, % resueltas sin humano, tiempo de respuesta, costo de IA estimado (por mensaje y total, con % de acierto del cache), entregas a tiempo, NPS, escalaciones abiertas, mensajes por dia, consultas mas frecuentes y paquetes por estado. Las metricas de IA, tiempo de respuesta y tipo de consulta se guardan en cada mensaje del asistente (`ConversationMessage`) desde el 12-nov-2026. El costo usa `AI_PRICE_INPUT_PER_MTOK` y `AI_PRICE_OUTPUT_PER_MTOK`.
+
+## Mantenimiento y alertas
+
+- `GET /health` responde siempre 200 con `db` (consulta a la base de datos) y `ai` (consulta minima a Anthropic, cacheada 6 horas, para detectar saldo agotado).
+- El workflow `.github/workflows/keep-alive.yml` consulta `/health` periodicamente (mantiene despierto Render y evita la pausa de Supabase gratis) y **falla si `db` o `ai` estan en error**: GitHub avisa por correo. GitHub retrasa los cron gratuitos, por eso no basta para mantener Render despierto: abrir `/health` antes de una demo.
+- Errores de la aplicacion: definir `SENTRY_DSN` activa Sentry (sin el, queda desactivado).
+- Respaldos mientras no haya respaldos automaticos (Supabase gratis no los tiene): `npm run db:backup` guarda un JSON en `backups/` (ignorado por git; contiene datos personales, guardarlo en un lugar privado).
+
+## Variables de entorno opcionales
+
+`PACKAGE_SIMULATION`, `PUBLIC_BASE_URL`, `RETENTION_DAYS`, `PRIVACY_CONTACT`, `DEMO_ACCESS_KEY` (si se define, `/demo` solo abre con `/demo?k=<clave>`), `SENTRY_DSN`, `AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK`. Ver `.env.example`.
+
+## Scripts
+
+| Comando | Para que sirve |
+|---|---|
+| `npm run dev` | Servidor de desarrollo |
+| `npm test` | Pruebas automaticas (vitest) |
+| `npm run db:migrate` / `db:deploy` | Migraciones (desarrollo / produccion) |
+| `npm run db:seed` | Datos de ejemplo iniciales |
+| `npm run db:reset-demo` | Restaura los paquetes de ejemplo con fechas frescas (antes de cada demo) |
+| `npm run db:backup` | Respaldo manual en JSON |
+
+## Seguridad: riesgos conocidos
+
+- `npm audit` reporta 3 vulnerabilidades altas, todas de la cadena del CLI de Prisma (`deepmerge-ts`), que solo procesa el archivo de configuracion propio (no entrada externa). Se corrige migrando a Prisma 7, un cambio mayor que requiere una ventana de pruebas aparte.
+- El panel usa una sola clave compartida (`ADMIN_API_KEY`), sin usuarios individuales.
+- El repositorio es publico: no contiene claves, pero expone el codigo y el prompt.
+
+## Documentacion
+
+- [Guia de operacion](docs/guia-de-operacion.md): despertar el servicio, resetear la demo, desplegar, rotar claves, que hacer si el bot no responde.
+- [Manual del panel](docs/manual-del-panel.md): para el equipo del cliente.
