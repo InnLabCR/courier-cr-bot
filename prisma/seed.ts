@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { PackageStatus, SurveyStatus } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/prismaClient";
 
 const db = createPrismaClient();
 

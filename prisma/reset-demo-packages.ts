@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { PackageStatus, SurveyStatus } from "@prisma/client";
+import { createPrismaClient } from "../src/lib/prismaClient";
 
 // Devuelve los paquetes de ejemplo a un estado variado y fresco (fechas
 // relativas a "ahora"), sin tocar tarifas, informacion general ni

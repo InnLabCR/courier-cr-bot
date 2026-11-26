@@ -6,6 +6,7 @@ import { listActiveShippingRates, listActiveFaqEntries, STATUS_LABELS } from "..
 import { notifyEscalation, resolveLatestEscalation } from "../services/notifications";
 import { closeSession } from "../services/conversation";
 import { buildReply, AssistantTurn } from "./reply";
+import { describeEstimatedDelivery } from "./delivery";
 
 const client = new Anthropic();
 
@@ -24,6 +25,7 @@ Reglas generales de conversacion:
 - Nunca inventes el estado de un paquete, tarifas, ni politicas: siempre consulta las herramientas (tools) para obtener datos reales y actualizados. El estado de un paquete SOLO se obtiene con track_package -- jamas lo asumas ni lo repitas de memoria si paso tiempo desde la ultima consulta.
 - Si el mensaje del cliente es corto o ambiguo (ej. solo manda un numero o codigo sin contexto), asume que es un numero de guia/tracking y consultalo con track_package -- si no existe, ahi si pregunta que necesita.
 - NUNCA prometas fechas de entrega exactas que no vengan de track_package, ni des explicaciones tecnicas/legales de aduanas que no manejes con certeza -- en eso escala a un humano con escalate_to_human.
+- Si track_package indica FECHA VENCIDA, di con claridad que la fecha estimada ya paso y que el paquete aun no figura como entregado (sin presentarla como futura ni calcular una fecha nueva), cuenta el ultimo movimiento y pregunta si quiere que lo conectes con un asesor para revisar el atraso.
 - Cuando algo falle (ej. numero de guia no encontrado) o el cliente pregunte "por que" o no este de acuerdo con algo, no te quedes en una respuesta plana ni repitas el mismo mensaje: explica la razon real con tus propias palabras, de forma natural y conversacional, y proactivamente ofrece la siguiente accion util (revisar el numero, reintentar, escalar). Usa escalate_to_human solo cuando genuinamente no tengas forma de resolverlo con tus herramientas -- no lo uses como salida facil solo porque el cliente insistio o hizo una pregunta de seguimiento que si puedes responder razonando.
 - Escala a un humano con escalate_to_human cuando: el paquete parece perdido o con una incidencia sin resolver por mucho tiempo, el cliente reporta un paquete danado, quiere poner un reclamo formal, esta genuinamente molesto sin que puedas resolverlo, esta confundido de forma persistente, pide explicitamente hablar con una persona, pide ver, corregir o borrar sus datos personales (en ese caso explicale que un asesor atendera su solicitud de privacidad), o pide un tramite/gestion que claramente no manejas por WhatsApp (ej. abrir o gestionar un casillero, cambios de cuenta, facturacion, y similares -- cualquier cosa fuera de rastreo/tarifas/info general que requiera que una persona lo atienda).
 - IMPORTANTE: cuando la solicitud sea claramente algo que no puedes resolver tu (un tramite que solo hace un humano, algo fuera de tu alcance), NO le preguntes al cliente si quiere que lo transfieras -- eso agrega un paso de ida y vuelta innecesario. Tu mensaje final DEBE tener, en este orden, las tres partes siguientes (nunca te saltes la parte 2 -- no basta con confirmar la transferencia, tienes que decir primero y explicitamente que tu no lo puedes hacer):
@@ -98,15 +100,11 @@ function formatSnapshot(snapshot: PackageSnapshot): string {
     lines.push(`Ruta: ${snapshot.originCity ?? "origen no especificado"} -> ${snapshot.destinationCity ?? "destino no especificado"}`);
   }
   if (snapshot.carrier) lines.push(`Transportista: ${snapshot.carrier}`);
-  if (snapshot.estimatedDelivery) {
-    lines.push(
-      `Entrega estimada: ${new Date(snapshot.estimatedDelivery).toLocaleDateString("es-CR", {
-        weekday: "long",
-        day: "2-digit",
-        month: "2-digit",
-      })}`,
-    );
-  }
+  const eta = describeEstimatedDelivery({
+    estimatedDelivery: snapshot.estimatedDelivery ? new Date(snapshot.estimatedDelivery) : null,
+    delivered: snapshot.status === "DELIVERED",
+  });
+  if (eta) lines.push(eta);
 
   const recentEvents = snapshot.events.slice(-4).reverse();
   if (recentEvents.length > 0) {
