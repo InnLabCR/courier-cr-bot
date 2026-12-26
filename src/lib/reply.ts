@@ -55,3 +55,8 @@ export function buildReply(turns: AssistantTurn[]): BuiltReply {
 
   return { reply: reply || FALLBACK_REPLY, toolsUsed };
 }
+
+/** WhatsApp marca negrita con un solo asterisco; el modelo a veces usa dos (Markdown). */
+export function toWhatsAppFormat(text: string): string {
+  return text.replace(/\*\*([^*\n]+?)\*\*/g, "*$1*").replace(/^#{1,4}\s+/gm, "");
+}

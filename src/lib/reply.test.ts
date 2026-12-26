@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReply, FALLBACK_REPLY } from "./reply";
+import { buildReply, FALLBACK_REPLY, toWhatsAppFormat } from "./reply";
 
 const text = (t: string) => ({ type: "text", text: t });
 const tool = (name: string) => ({ type: "tool_use", name });
@@ -54,5 +54,11 @@ describe("buildReply", () => {
   it("devuelve el mensaje de respaldo si no hay texto", () => {
     expect(buildReply([{ content: [tool("track_package")] }]).reply).toBe(FALLBACK_REPLY);
     expect(buildReply([]).reply).toBe(FALLBACK_REPLY);
+  });
+});
+
+describe("toWhatsAppFormat", () => {
+  it("convierte negritas y quita encabezados de Markdown", () => {
+    expect(toWhatsAppFormat("## Envio\n**Horario:** de 8 a 17 y *ya* esta")).toBe("Envio\n*Horario:* de 8 a 17 y *ya* esta");
   });
 });

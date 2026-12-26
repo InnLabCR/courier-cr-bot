@@ -2,6 +2,8 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { timingSafeEqual } from "node:crypto";
 import { answerMessage } from "../services/chat";
+import { demoSigningKey, profileSlug, readProfileToken, type DemoProfile } from "../lib/demoProfile";
+import { DEMO_GUIDES } from "../lib/demoSamples";
 
 export const webchatRouter = Router();
 
@@ -95,16 +97,119 @@ webchatRouter.post("/demo/api/message", messageLimiter, async (req, res) => {
 });
 
 webchatRouter.get("/demo", (_req, res) => {
-  res.send(renderDemoPage());
+  res.send(renderDemoPage(defaultDemo()));
 });
 
-function renderDemoPage(): string {
+// ---------------------------------------------------------------- demo por prospecto
+// /prueba/<token>: la misma demo con el nombre y horario de una empresa. No pide
+// la clave general: el enlace firmado ES el acceso, y vence.
+
+// Tope de mensajes por enlace y por dia, para acotar el gasto si alguien lo difunde.
+// Vive en memoria: se reinicia con el servidor.
+const DAILY_LIMIT_PER_LINK = 60;
+const usage = new Map<string, { day: string; count: number }>();
+
+function overDailyLimit(token: string): boolean {
+  const day = new Date().toISOString().slice(0, 10);
+  const entry = usage.get(token);
+  if (!entry || entry.day !== day) {
+    usage.set(token, { day, count: 1 });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > DAILY_LIMIT_PER_LINK;
+}
+
+function profileFrom(token: string): DemoProfile | null {
+  return readProfileToken(token, demoSigningKey());
+}
+
+const EXPIRED_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Enlace no disponible</title><body style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:0 20px;color:#1a2420"><h1 style="font-size:20px">Este enlace ya no está disponible</h1><p>La demostración venció o la dirección está incompleta. Pide un enlace nuevo a InnLab CR.</p></body>`;
+
+webchatRouter.get("/prueba/:token", (req, res) => {
+  const token = String(req.params.token);
+  const profile = profileFrom(token);
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  if (!profile) {
+    res.status(404).type("html").send(EXPIRED_PAGE);
+    return;
+  }
+  res.send(renderDemoPage(prospectDemo(profile, token)));
+});
+
+webchatRouter.post("/prueba/:token/mensaje", messageLimiter, async (req, res) => {
+  const token = String(req.params.token);
+  const profile = profileFrom(token);
+  const { visitorId, message } = req.body as { visitorId?: string; message?: string };
+  const body = message?.trim().slice(0, 600);
+
+  if (!profile) {
+    res.status(404).json({ reply: "Este enlace de demostración ya venció." });
+    return;
+  }
+  if (!visitorId || !body) {
+    res.status(400).json({ error: "Falta visitorId o message" });
+    return;
+  }
+  if (overDailyLimit(token)) {
+    res.status(429).json({ reply: "Esta demostración llegó al máximo de mensajes de hoy. Mañana puede seguir probando." });
+    return;
+  }
+
+  // El nombre de la empresa queda en el identificador: en el panel se ve quien la probo.
+  const phone = toDemoPhone(`prueba-${profileSlug(profile.name)}-${visitorId.slice(-8)}`);
+  try {
+    const { reply } = await answerMessage(phone, body, profile);
+    res.json({ reply });
+  } catch (err) {
+    console.error("Error en la demo de prospecto:", err);
+    res.status(500).json({ reply: "Tuvimos un problema técnico. Intente de nuevo en un momento." });
+  }
+});
+
+interface DemoView {
+  name: string;
+  endpoint: string;
+  storageKey: string;
+  greeting: string;
+  disclaimerHtml: string;
+}
+
+function defaultDemo(): DemoView {
+  return {
+    name: COURIER_NAME,
+    endpoint: "/demo/api/message",
+    storageKey: "courier_demo_visitor_id",
+    greeting: `¡Hola! 👋 Bienvenido/a a ${COURIER_NAME}. ¿En qué puedo ayudarte? Puedo darte seguimiento a un paquete o resolver dudas sobre tarifas, cobertura y más.`,
+    disclaimerHtml:
+      '<b>Esto es una simulación</b> para probar el bot sin necesitar WhatsApp real. Habla directo con la misma inteligencia artificial que usará el número de WhatsApp cuando esté conectado. <a href="/privacidad" target="_blank" rel="noopener">Aviso de privacidad</a> · <a href="/terminos" target="_blank" rel="noopener">Términos</a>.',
+  };
+}
+
+function prospectDemo(profile: DemoProfile, token: string): DemoView {
+  const name = escapeHtml(profile.name);
+  return {
+    name: profile.name,
+    endpoint: `/prueba/${encodeURIComponent(token)}/mensaje`,
+    storageKey: `demo_${profileSlug(profile.name)}`,
+    greeting: `¡Hola! 👋 Soy el asistente de demostración de ${profile.name}. Puede probar preguntando por la guía ${DEMO_GUIDES[0]}, por tarifas o por el horario.`,
+    disclaimerHtml: `<b>Demostración preparada por InnLab CR</b> para mostrar cómo funcionaría un asistente en ${name}. No es un canal oficial de ${name}; los paquetes y tarifas son inventados. No escriba datos personales reales: InnLab CR puede ver esta conversación y la elimina a los 90 días.`,
+  };
+}
+
+/** Texto seguro para incrustarlo dentro de <script>. */
+function jsString(value: string): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+function renderDemoPage(view: DemoView): string {
   return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${COURIER_NAME} · Demo de WhatsApp</title>
+<title>${escapeHtml(view.name)} · Demo de WhatsApp</title>
+<meta name="robots" content="noindex, nofollow" />
 <style>
   :root {
     --wa-header: #075e54;
@@ -301,7 +406,7 @@ function renderDemoPage(): string {
       <div class="header">
         <div class="avatar">📦</div>
         <div class="who">
-          <span class="name">${escapeHtml(COURIER_NAME)}</span>
+          <span class="name">${escapeHtml(view.name)}</span>
           <span class="status" id="status">en línea</span>
         </div>
       </div>
@@ -315,7 +420,7 @@ function renderDemoPage(): string {
         </button>
       </div>
     </div>
-    <p class="disclaimer"><b>Esto es una simulación</b> para probar el bot sin necesitar WhatsApp real. Habla directo con la misma inteligencia artificial que usará el número de WhatsApp cuando esté conectado. <a href="/privacidad" target="_blank" rel="noopener">Aviso de privacidad</a> · <a href="/terminos" target="_blank" rel="noopener">Términos</a>.</p>
+    <p class="disclaimer">${view.disclaimerHtml}</p>
   </div>
 
 <script>
@@ -325,7 +430,7 @@ function renderDemoPage(): string {
   const sendBtn = document.getElementById("send");
   const status = document.getElementById("status");
 
-  const VISITOR_KEY = "courier_demo_visitor_id";
+  const VISITOR_KEY = ${jsString(view.storageKey)};
   let visitorId = localStorage.getItem(VISITOR_KEY);
   if (!visitorId) {
     visitorId = "demo-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -343,7 +448,13 @@ function renderDemoPage(): string {
     bubble.className = "bubble";
     const txt = document.createElement("span");
     txt.className = "txt";
-    txt.textContent = text;
+    // Negrita al estilo WhatsApp (*texto*), sin usar innerHTML
+    text.split(/\\*([^*\\n]+)\\*/g).forEach((part, i) => {
+      if (!part) return;
+      const node = i % 2 ? document.createElement("b") : document.createTextNode(part);
+      if (i % 2) node.textContent = part;
+      txt.appendChild(node);
+    });
     const time = document.createElement("span");
     time.className = "time";
     time.textContent = timeNow();
@@ -378,7 +489,7 @@ function renderDemoPage(): string {
     showTyping();
 
     try {
-      const res = await fetch("/demo/api/message", {
+      const res = await fetch(${jsString(view.endpoint)}, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ visitorId, message }),
@@ -402,7 +513,7 @@ function renderDemoPage(): string {
     if (e.key === "Enter") send();
   });
 
-  addBubble("¡Hola! 👋 Bienvenido/a a ${escapeJs(COURIER_NAME)}. ¿En qué puedo ayudarte? Puedo darte seguimiento a un paquete o resolver dudas sobre tarifas, cobertura y más.", "bot");
+  addBubble(${jsString(view.greeting)}, "bot");
 })();
 </script>
 </body>
@@ -416,8 +527,4 @@ function escapeHtml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-function escapeJs(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }

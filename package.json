@@ -22,7 +22,8 @@
     "db:reset-demo": "ts-node prisma/reset-demo-packages.ts",
     "db:backup": "ts-node prisma/backup.ts",
     "db:restore": "ts-node prisma/restore.ts",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "prospectos": "ts-node scripts/prospectos.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.112.4",

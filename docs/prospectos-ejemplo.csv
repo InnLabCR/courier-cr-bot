@@ -1,0 +1,4 @@
+nombre;ciudad;horario;sitio_web;tiene_chat;estrellas;quejas_no_contestan;quejas_paquete;notas
+Envíos Ejemplo Uno;San José;lunes a viernes de 8 a 17;ejemplo-uno.test;no;3,8;2;1;Empresa inventada para probar la herramienta
+Casillero Ejemplo Dos;Heredia;lunes a sábado de 9 a 18;;no;4,5;0;1;Empresa inventada para probar la herramienta
+Mensajería Ejemplo Tres;Alajuela;;ejemplo-tres.test;si;4,8;0;0;Empresa inventada para probar la herramienta

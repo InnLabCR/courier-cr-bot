@@ -7,6 +7,8 @@ import { notifyEscalation, resolveLatestEscalation } from "../services/notificat
 import { closeSession } from "../services/conversation";
 import { buildReply, AssistantTurn } from "./reply";
 import { describeEstimatedDelivery } from "./delivery";
+import type { DemoProfile } from "./demoProfile";
+import { demoSnapshot, DEMO_GUIDES } from "./demoSamples";
 
 const client = new Anthropic();
 
@@ -14,8 +16,8 @@ const COURIER_NAME = process.env.COURIER_NAME ?? "el courier";
 const MODEL = process.env.CLAUDE_MODEL ?? "claude-sonnet-5-5";
 const EFFORT = (process.env.CLAUDE_EFFORT as "low" | "medium" | "high") ?? "medium";
 
-function buildSystemPrompt(): string {
-  return `Eres el asistente virtual de WhatsApp de ${COURIER_NAME}. Tu trabajo principal es dar seguimiento a paquetes (decirle al cliente en que estado va su envio) y responder consultas generales (tarifas, cobertura, como enviar un paquete, tiempos de entrega, reclamos).
+function buildSystemPrompt(courierName: string = COURIER_NAME): string {
+  return `Eres el asistente virtual de WhatsApp de ${courierName}. Tu trabajo principal es dar seguimiento a paquetes (decirle al cliente en que estado va su envio) y responder consultas generales (tarifas, cobertura, como enviar un paquete, tiempos de entrega, reclamos).
 
 Reglas generales de conversacion:
 - Formato de la respuesta: NO escribas ningun texto antes de llamar una herramienta (nada de "dejame revisar...", "voy a consultar..."); llama la herramienta directamente y, cuando tengas su resultado, escribe UN solo mensaje final, completo, con todo lo que el cliente necesita saber. No repitas la misma idea dos veces en el mismo mensaje (ej. no digas "te conecto con un asesor" y luego "un asesor te contactara" por separado).
@@ -170,6 +172,65 @@ function buildScopedTools(phone: string, sessionId: string) {
   ];
 }
 
+function buildDemoPrompt(profile: DemoProfile): string {
+  return `${buildSystemPrompt(profile.name)}
+
+ESTA ES UNA DEMOSTRACION para que ${profile.name} vea como funcionaria el asistente. No es un canal oficial de la empresa.
+- Los paquetes, tarifas y escalaciones son DE EJEMPLO. Dilo con naturalidad cuando des un precio o el estado de un paquete (por ejemplo "en este ejemplo...").
+- Guias de ejemplo que se pueden rastrear: ${DEMO_GUIDES.join(", ")}. Si el cliente no sabe que probar, ofrecele una.
+- No inventes datos de la empresa (direccion, telefonos, precios reales, cobertura): si no estan en las herramientas, di que en la version real se cargan con su informacion.`;
+}
+
+// Herramientas de la demo de prospecto: nada se lee de la base de datos del
+// courier de ejemplo y ninguna escalacion se registra ni avisa a nadie.
+function buildDemoTools(profile: DemoProfile, sessionId: string) {
+  const [, , , endConversation] = buildScopedTools("", sessionId).slice(tools.length - 1);
+  return [
+    betaZodTool({
+      name: "get_shipping_rates",
+      description: "Tarifas de envio. Usar cuando pregunten por precios.",
+      inputSchema: z.object({}),
+      run: async () =>
+        "TARIFAS DE EJEMPLO (no son las de la empresa): - Envio dentro del Valle Central: 3 500 CRC - Envio fuera del Valle Central: 6 000 CRC - Recoleccion a domicilio: 1 500 CRC adicionales",
+    }),
+    betaZodTool({
+      name: "get_general_info",
+      description: "Informacion general de la empresa (ciudad, horario, cobertura).",
+      inputSchema: z.object({}),
+      run: async () =>
+        [
+          `Empresa: ${profile.name}`,
+          profile.city ? `Ciudad: ${profile.city}` : null,
+          profile.hours
+            ? `Horario de atencion humana: ${profile.hours}. El asistente responde a cualquier hora.`
+            : "Horario de atencion: no cargado en esta demo.",
+          "Cobertura, requisitos y reclamos: en la version real se cargan con la informacion de la empresa.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+    }),
+    betaZodTool({
+      name: "track_package",
+      description: "Estado de un paquete por su numero de guia. Usar en cuanto den un numero de guia.",
+      inputSchema: z.object({ trackingNumber: z.string().describe("Numero de guia/tracking") }),
+      run: async ({ trackingNumber }) => {
+        const snapshot = demoSnapshot(trackingNumber, profile.name);
+        return snapshot
+          ? formatSnapshot(snapshot)
+          : `No existe la guia "${trackingNumber}" en esta demo. Guias de ejemplo: ${DEMO_GUIDES.join(", ")}.`;
+      },
+    }),
+    betaZodTool({
+      name: "escalate_to_human",
+      description: "Pasa la conversacion a una persona del equipo. Usar cuando no puedas resolver la solicitud.",
+      inputSchema: z.object({ reason: z.string() }),
+      run: async () =>
+        "Demostracion: en la version real, aqui se avisa al equipo de la empresa y el caso queda en su panel. Explicaselo asi al cliente.",
+    }),
+    endConversation,
+  ];
+}
+
 export interface ChatTurn {
   role: "user" | "assistant";
   content: string;
@@ -234,6 +295,7 @@ export async function processIncomingMessage(
   sessionId: string,
   history: ChatTurn[],
   userMessage: string,
+  profile?: DemoProfile,
 ): Promise<ProcessResult> {
   const inputMessages = [
     ...history.map((h) => ({ role: h.role, content: h.content })),
@@ -245,9 +307,9 @@ export async function processIncomingMessage(
     max_tokens: 1024,
     // El prompt fijo (instrucciones + herramientas) pesa ~94% de la entrada de
     // cada llamada: se marca para cache y se lee a una decima parte del precio.
-    system: [{ type: "text", text: buildSystemPrompt(), cache_control: { type: "ephemeral" } }],
+    system: [{ type: "text", text: profile ? buildDemoPrompt(profile) : buildSystemPrompt(), cache_control: { type: "ephemeral" } }],
     output_config: { effort: EFFORT },
-    tools: buildScopedTools(phone, sessionId),
+    tools: profile ? buildDemoTools(profile, sessionId) : buildScopedTools(phone, sessionId),
     messages: inputMessages,
   });
 
